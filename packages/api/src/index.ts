@@ -376,6 +376,55 @@ export type HistoryRelease = {
   upstreamUrl?: string;
 };
 
+/** Upstream repository metadata and release aggregates returned on app details. */
+export type RepoStats = {
+  stars?: number;
+  forks?: number;
+  watchers?: number;
+  openIssues?: number;
+  license?: string;
+  licenseName?: string;
+  language?: string;
+  topics?: string[];
+  archived?: boolean;
+  disabled?: boolean;
+  defaultBranch?: string;
+  repoCreatedAt?: number;
+  pushedAt?: number;
+  homepage?: string;
+  isFork?: boolean;
+  parentRepository?: string;
+  hasIssues?: boolean;
+  hasWiki?: boolean;
+  hasDiscussions?: boolean;
+  sizeKb?: number;
+  firstReleaseAt?: number;
+  releaseCount?: number;
+  totalDownloads?: number;
+  latestReleaseDownloads?: number;
+  releaseStatsComplete?: boolean;
+  repoFetchedAt?: number;
+  releasesFetchedAt?: number;
+};
+
+/** Median unpacked installed size on disk reported by Quiver Launcher for one OS. */
+export type InstalledSizeStat = {
+  bytes: number;
+  sampleCount: number;
+  version: string;
+  updatedAt: number;
+};
+
+export type InstalledSizeByOs = Partial<Record<"windows" | "linux" | "macos" | "android", InstalledSizeStat>>;
+
+/** Privacy-preserving launcher active player counts and unpacked installed sizes. */
+export type LauncherStats = {
+  activePlayers90d?: number;
+  activePlayers30d?: number;
+  totalPlayDays?: number;
+  installedSize?: InstalledSizeByOs;
+};
+
 export type Detail = {
   entry: Entry;
   project: { name: string; description: string; repository?: string; provider: string; host?: string; website?: string; author?: string; aiUse?: AiUse };
@@ -390,6 +439,10 @@ export type Detail = {
   developerBadges?: { trusted: boolean; verified: boolean };
   /** How many discussions the app has, counted up to 100. Missing from a site that doesn't send it yet. */
   discussionCount?: number;
+  /** Upstream repository metadata and release aggregates. Missing from older sites or manual projects. */
+  repoStats?: RepoStats;
+  /** Launcher active-player counts and median unpacked installed sizes. Missing from older sites. */
+  launcherStats?: LauncherStats;
 };
 
 /** What a video is, in the order the site lists them. */
@@ -590,6 +643,16 @@ export type SaveWarningReport = {
  * hold, by their paths in the folder, for the version installed. Nothing about the player or the computer.
  */
 export type StartProgramReport = { os: "windows" | "linux" | "macos"; version: string; programs: string[] };
+/**
+ * Unpacked size on disk of a catalog release measured by Quiver Launcher right after install. Nothing about the
+ * player or the computer.
+ */
+export type InstalledSizeReport = {
+  os: "windows" | "linux" | "macos" | "android";
+  arch?: Architecture;
+  version: string;
+  bytes: number;
+};
 
 export { ApiError } from "./errors";
 
@@ -716,6 +779,11 @@ export type Client = {
    * suggested the right one. A 404 ApiError when the site doesn't know the app.
    */
   startProgram(app: Pick<Entry, "slug" | "catalogId">, report: StartProgramReport): Promise<void>;
+  /**
+   * Tells the site the unpacked size on disk of an installed catalog release so app pages can show size on disk.
+   * A 404 ApiError when the site doesn't know the app.
+   */
+  installedSize(app: Pick<Entry, "slug" | "catalogId">, report: InstalledSizeReport): Promise<void>;
 };
 
 export function createClient(base: string = DEFAULT_API, options: ClientOptions = {}): Client {
@@ -989,6 +1057,10 @@ export function createClient(base: string = DEFAULT_API, options: ClientOptions 
     },
     async startProgram({ slug, catalogId }, report) {
       const path = `${catalogId ? `/catalog-entries/${encodeURIComponent(catalogId)}` : app(slug)}/start-program`;
+      await answer(await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) }));
+    },
+    async installedSize({ slug, catalogId }, report) {
+      const path = `${catalogId ? `/catalog-entries/${encodeURIComponent(catalogId)}` : app(slug)}/installed-size`;
       await answer(await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) }));
     },
   };
