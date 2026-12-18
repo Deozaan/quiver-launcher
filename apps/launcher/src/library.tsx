@@ -519,6 +519,9 @@ export function LibraryPage({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const hidden = new Set(settings.hidden);
+  // The apps the Hidden tab lists: library apps the catalog has. Not every id ever hidden, as an app removed from the
+  // library since stays hidden (issue 761).
+  const hiddenApps = all.flatMap((i) => (hidden.has(i.id) && catalog[i.id] ? [withOverrides(catalog[i.id], i.overrides)] : []));
   const collection = collections.find((c) => c.key === tab);
   // Playlists put away (Playlists: None), and the tabs with them, while another was open: the library goes back to All.
   useEffect(() => {
@@ -542,7 +545,7 @@ export function LibraryPage({
   const loaded = list && list !== "failed" ? list : undefined;
   // Hidden apps show on their own tab, or with the filter for them; a followed playlist has them anyway.
   // As Browse's: once some are hidden. Not on the Hidden tab, all hidden already, nor a followed playlist's.
-  const hiddenChoice = tab !== "hidden" && !collection?.follows && (hidden.size > 0 || Boolean(filters.hidden));
+  const hiddenChoice = tab !== "hidden" && !collection?.follows && (hiddenApps.length > 0 || Boolean(filters.hidden));
   const hiddenToo = tab === "hidden" ? "only" : hiddenChoice ? filters.hidden : undefined;
   // The player's own playlists, for whether an app is on one: not on a playlist's tab, whose apps all are.
   const ownPlaylists = collections.filter((c) => !c.follows);
@@ -776,11 +779,12 @@ export function LibraryPage({
   const updateCount = updates.length;
   // Update all leaves out apps whose update opens a setup window, which waits for the player.
   const updateAll = updates.filter((i) => !updatesWithSetup(installs[i.id]));
-  const hiddenCount = hidden.size;
+  // What it shows: a game's ports as one card where they're stacked, which the List layout's rows never are.
+  const hiddenCount = view.byGame && !sidebar ? stacks(hiddenApps, sortFacts).length : hiddenApps.length;
   const tabs: [Tab, string][] = [
     ["all", t({ message: "All", comment: "Library tab: every app in the library" })],
     ...(updates.length || tab === "updates" ? [["updates", t({ message: `Updates (${updateCount})`, comment: "Library tab: apps with an update" })] as [Tab, string]] : []),
-    ...(hidden.size || tab === "hidden" ? [["hidden", t({ message: `Hidden (${hiddenCount})`, comment: "Library tab: apps the player hid" })] as [Tab, string]] : []),
+    ...(hiddenCount || tab === "hidden" ? [["hidden", t({ message: `Hidden (${hiddenCount})`, comment: "Library tab: apps the player hid" })] as [Tab, string]] : []),
     // No playlists where the player chose None (View options' Position): the library's own tabs alone.
     ...(noPlaylists ? [] : collections.map((c): [Tab, string] => [c.key, c.name])),
   ];
