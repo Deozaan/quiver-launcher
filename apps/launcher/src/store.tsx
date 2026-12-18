@@ -37,6 +37,7 @@ import { setupFileText } from "./port-setup";
 import { copiesNeeded, launchCopies, portFilesFor, withWrongInput } from "./own-copy";
 import { reportSaveLocations, reportSaveWarning, savesChanged, savesOf, savesOn, savesOnComputer } from "./saves";
 import { reportMissedPrograms, startPatterns } from "./start-programs";
+import { reportInstalledSize } from "./installed-size";
 import { folderBeforePlay } from "./sync-folder";
 import { beforePlay, onSent, retries, sendBackup, sendCurrent, type CloudApi, type Conflict, type ConfirmPlaces } from "./cloud-saves";
 import { activate, pick, type Language } from "@quiverlauncher/i18n";
@@ -3409,6 +3410,21 @@ function LauncherState({ saved, children }: { saved: Saved; children: ReactNode 
       setFinished((f) => [{ id: entry.id, version: release.version, update: Boolean(from), at: Date.now() }, ...f.filter((d) => d.id !== entry.id)]);
       if (from) track("app_updated", { ...ref, from, to: release.version, auto: !chosen && updatesByItself, verified: !unverified, blocked: Boolean(blocked), format });
       else track("app_installed", { ...ref, version: release.version, verified: !unverified, blocked: Boolean(blocked), format });
+      if (!custom && entry.slug && done.installedBytes && done.installedBytes > 0 && telemetryChoice().enabled) {
+        const reportOs =
+          asset.os === "windows" && config.os === "linux"
+            ? "windows"
+            : asset.os === "windows" || asset.os === "linux" || asset.os === "macos" || asset.os === "android"
+              ? asset.os
+              : config.os;
+        if (reportOs === "windows" || reportOs === "linux" || reportOs === "macos" || reportOs === "android") {
+          void reportInstalledSize(
+            entry,
+            { os: reportOs, arch: asset.architecture, version: release.version, bytes: done.installedBytes },
+            (app, report) => client.installedSize(app, report),
+          ).catch(() => {});
+        }
+      }
     } catch (error) {
       // A Windows installer's setup the player closed is cancelled too.
       if (error === "cancelled") {

@@ -167,6 +167,8 @@ export type Installed = {
   setup?: boolean;
   /** Earlier releases' copies of a single program that this release's took the place of, by their names in the app's folder. */
   replaced?: { from: string[]; to: string } | null;
+  /** Unpacked byte size of the release's own files installed on disk, when measured cleanly. */
+  installedBytes?: number | null;
 };
 
 /** A game as Discord shows it while it runs: its name, and a picture Discord can fetch from the web. */

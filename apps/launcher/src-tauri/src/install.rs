@@ -87,6 +87,8 @@ pub struct Installed {
     pub setup: bool,
     /// Earlier releases' programs this release's took the place of (`replaced_programs`).
     pub replaced: Option<Replaced>,
+    /// Unpacked byte size of the release's own files installed on disk, when measured cleanly.
+    pub installed_bytes: Option<u64>,
 }
 
 /// The programs an update took away, and the one in their place: names in the app's folder.
@@ -236,6 +238,7 @@ pub async fn install(
                 restart: setup.restart,
                 setup: false,
                 replaced: None,
+                installed_bytes: None,
             });
         }
         // Android asks the player to confirm installing an APK.
@@ -265,12 +268,20 @@ pub async fn install(
             progress(Progress { id: req.id.clone(), phase: "installing", received: 0, total: None, setup: true });
             let (dir, version, preferred, files) = (target.clone(), req.version.clone(), req.preferred.clone(), files.clone());
             let keep = req.program.clone().map(PathBuf::from);
-            let outcome = tokio::task::spawn_blocking(move || -> Result<crate::setup::Outcome, String> {
+            let (outcome, installed_bytes) = tokio::task::spawn_blocking(move || -> Result<(crate::setup::Outcome, Option<u64>), String> {
+                let fresh = !dir.exists() || fs::read_dir(&dir).map(|mut it| it.next().is_none()).unwrap_or(false);
                 let outcome = crate::setup::install(&installer, kind, &dir, &preferred, keep.as_deref(), &version)?;
+                let mut bytes = None;
                 if matches!(&outcome, crate::setup::Outcome::Installed(setup) if setup.here) {
                     set_files(&dir, &files, &[])?;
+                    if fresh {
+                        let measured = dir_size(&dir);
+                        if measured > 0 {
+                            bytes = Some(measured);
+                        }
+                    }
                 }
-                Ok(outcome)
+                Ok((outcome, bytes))
             })
             .await
             .map_err(text)??;
@@ -287,10 +298,11 @@ pub async fn install(
                     restart: false,
                     setup: true,
                     replaced: None,
+                    installed_bytes,
                 });
             }
         }
-        let replaced = tokio::task::spawn_blocking(move || -> Result<Option<Replaced>, String> {
+        let (replaced, installed_bytes) = tokio::task::spawn_blocking(move || -> Result<(Option<Replaced>, Option<u64>), String> {
             // On Android an archive is only an app with an APK in it: one without (another system's build the player
             // picked) fails before it's put in the folder.
             #[cfg(target_os = "android")]
@@ -303,6 +315,10 @@ pub async fn install(
                 Some(stable) if fs::rename(out.join(&name), out.join(&stable)).is_ok() => stable,
                 _ => name,
             });
+            // Measure the clean unpacked staging folder before merging into `dir` so player ROMs, saves,
+            // and mods already in `dir` are never counted.
+            let measured = dir_size(&out);
+            let installed_bytes = (measured > 0).then_some(measured);
             // This release's Flatpak bundle, where it lands: not one an earlier build left in the folder.
             let bundle = crate::flatpak::bundle_in(&out).and_then(|b| b.strip_prefix(&out).ok().map(|rel| dir.join(rel)));
             // Marked as Quiver's before anything goes in, so an install cut short can still be retried or removed.
@@ -348,7 +364,7 @@ pub async fn install(
             }
             set_files(&dir, &files, &[])?;
             fs::write(dir.join(VERSION_FILE), &version).map_err(text)?;
-            Ok(replaced)
+            Ok((replaced, installed_bytes))
         })
         .await
         .map_err(text)??;
@@ -362,11 +378,39 @@ pub async fn install(
             restart: false,
             setup: false,
             replaced,
+            installed_bytes,
         })
     }
     .await;
     let _ = fs::remove_dir_all(&staging);
     result
+}
+
+/// Recursively sums regular file sizes under `root` without following symlinks.
+fn dir_size(root: &Path) -> u64 {
+    let mut total: u64 = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
 }
 
 /// Whether a download's SHA-256 is the one it was pinned to. A file pinned to
@@ -2892,5 +2936,16 @@ mod tests {
         }
         assert!(!link("Game.app/data") && out.join("Game.app/data/save.bin").is_file());
         assert!(!out.join("Game.app/Contents/save.bin").exists());
+    }
+
+    #[test]
+    fn dir_size_sums_nested_files_and_handles_missing_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(dir_size(&dir.path().join("missing")), 0);
+        assert_eq!(dir_size(dir.path()), 0);
+        fs::create_dir_all(dir.path().join("assets/textures")).unwrap();
+        fs::write(dir.path().join("Game.exe"), vec![0u8; 2048]).unwrap();
+        fs::write(dir.path().join("assets/textures/hero.bin"), vec![1u8; 4096]).unwrap();
+        assert_eq!(dir_size(dir.path()), 6144);
     }
 }

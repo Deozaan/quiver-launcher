@@ -175,6 +175,22 @@ test("a missing start program is reported by the app's catalog id, else its slug
   ]);
 });
 
+test("an app's installed size is reported by its catalog id, else its slug", async () => {
+  const sent: { url: string; method?: string; body: unknown }[] = [];
+  const fetch = (async (url: string, init?: RequestInit) => {
+    sent.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ status: "noted" }), { status: 202 });
+  }) as typeof globalThis.fetch;
+  const client = createClient("https://api.test", { fetch });
+  const report = { os: "windows" as const, arch: "x64" as const, version: "v0.5.3", bytes: 163_000_000 };
+  await client.installedSize({ slug: "game", catalogId: "qcat_1" }, report);
+  await client.installedSize({ slug: "game" }, report);
+  expect(sent).toEqual([
+    { url: "https://api.test/catalog-entries/qcat_1/installed-size", method: "POST", body: report },
+    { url: "https://api.test/apps/game/installed-size", method: "POST", body: report },
+  ]);
+});
+
 test("an error from the site is thrown with its message", async () => {
   const fetch = (async () => new Response(JSON.stringify({ error: { message: "Unable to load catalog" } }), { status: 500 })) as typeof globalThis.fetch;
   await expect(createClient("https://api.test", { fetch }).facets()).rejects.toThrow("Unable to load catalog");

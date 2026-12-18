@@ -47,6 +47,12 @@ the backup's size and file count, and the five file extensions that filled it mo
 account, no identifier for the computer, and no file or folder names. Each is sent once while the folder stays the
 same. This doesn't go to Google Analytics either.
 
+When you install or update a catalog app with usage data on, Quiver also sends the unpacked size on disk of the
+release's own files (before any of your own game files, saves or mods are mixed in), so app pages can show how much
+space an app takes once installed (`reportInstalledSize` in `installed-size.ts`). It sends the app, the system, the
+architecture, the release version and the byte count: no account, no identifier for the computer, and no file or folder
+names. Each version is sent once per computer, and this doesn't go to Google Analytics either.
+
 Every event carries the launcher's version, how this copy was installed (installer, portable, Flatpak and so on), the
 OS, its version (on Linux, with the distribution's name) and architecture, and whether it's a Steam Deck or in Steam's
 Game Mode.
