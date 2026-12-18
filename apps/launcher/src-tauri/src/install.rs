@@ -268,27 +268,21 @@ pub async fn install(
             progress(Progress { id: req.id.clone(), phase: "installing", received: 0, total: None, setup: true });
             let (dir, version, preferred, files) = (target.clone(), req.version.clone(), req.preferred.clone(), files.clone());
             let keep = req.program.clone().map(PathBuf::from);
-            let (outcome, installed_bytes) = tokio::task::spawn_blocking(
-                move || -> Result<(crate::setup::Outcome, Option<u64>), String> {
-                    let fresh = !dir.exists()
-                        || fs::read_dir(&dir)
-                            .map(|mut it| it.next().is_none())
-                            .unwrap_or(false);
-                    let outcome =
-                        crate::setup::install(&installer, kind, &dir, &preferred, keep.as_deref(), &version)?;
-                    let mut bytes = None;
-                    if matches!(&outcome, crate::setup::Outcome::Installed(setup) if setup.here) {
-                        set_files(&dir, &files, &[])?;
-                        if fresh {
-                            let measured = dir_size(&dir);
-                            if measured > 0 {
-                                bytes = Some(measured);
-                            }
+            let (outcome, installed_bytes) = tokio::task::spawn_blocking(move || -> Result<(crate::setup::Outcome, Option<u64>), String> {
+                let fresh = !dir.exists() || fs::read_dir(&dir).map(|mut it| it.next().is_none()).unwrap_or(false);
+                let outcome = crate::setup::install(&installer, kind, &dir, &preferred, keep.as_deref(), &version)?;
+                let mut bytes = None;
+                if matches!(&outcome, crate::setup::Outcome::Installed(setup) if setup.here) {
+                    set_files(&dir, &files, &[])?;
+                    if fresh {
+                        let measured = dir_size(&dir);
+                        if measured > 0 {
+                            bytes = Some(measured);
                         }
                     }
-                    Ok((outcome, bytes))
-                },
-            )
+                }
+                Ok((outcome, bytes))
+            })
             .await
             .map_err(text)??;
             if let crate::setup::Outcome::Installed(setup) = outcome {
@@ -308,72 +302,70 @@ pub async fn install(
                 });
             }
         }
-        let (replaced, installed_bytes) = tokio::task::spawn_blocking(
-            move || -> Result<(Option<Replaced>, Option<u64>), String> {
-                // On Android an archive is only an app with an APK in it: one without (another system's build the player
-                // picked) fails before it's put in the folder.
-                #[cfg(target_os = "android")]
-                if crate::android::apk_in(&out).is_none() {
-                    return Err("This download has no Android app (APK) in it. Pick another of the release's files.".into());
-                }
-                // A single program goes in without its release's version in its name, so the next update replaces it in
-                // place and a shortcut to it keeps working.
-                let single = single.map(|name| match without_version(&name, &version) {
-                    Some(stable) if fs::rename(out.join(&name), out.join(&stable)).is_ok() => stable,
-                    _ => name,
-                });
-                // Measure the clean unpacked staging folder before merging into `dir` so player ROMs, saves,
-                // and mods already in `dir` are never counted.
-                let measured = dir_size(&out);
-                let installed_bytes = (measured > 0).then_some(measured);
-                // This release's Flatpak bundle, where it lands: not one an earlier build left in the folder.
-                let bundle = crate::flatpak::bundle_in(&out).and_then(|b| b.strip_prefix(&out).ok().map(|rel| dir.join(rel)));
-                // Marked as Quiver's before anything goes in, so an install cut short can still be retried or removed.
-                fs::create_dir_all(&dir).map_err(text)?;
-                let previous = fs::read_to_string(dir.join(VERSION_FILE)).unwrap_or_default();
-                if !dir.join(VERSION_FILE).exists() {
-                    fs::write(dir.join(VERSION_FILE), "").map_err(text)?;
-                }
-                merge(&out, &dir).map_err(text)?;
-                // Earlier releases' copies of the program, which this one's is in place of now: Play would find one of
-                // them first, and every version would stay. Taken away only once this one is in.
-                let replaced = single.and_then(|to| {
-                    let from: Vec<String> = replaced_programs(&dir, previous.trim(), &to)
-                        .into_iter()
-                        .filter(|name| {
-                            let path = dir.join(name);
-                            writable(&path);
-                            fs::remove_file(&path).is_ok()
-                        })
-                        .collect();
-                    (!from.is_empty()).then_some(Replaced { from, to })
-                });
-                // A Flatpak bundle is installed for the player; Play then runs it with flatpak. A build that isn't one (the
-                // Windows build in place of a Flatpak, say) is what Play runs instead.
-                if cfg!(target_os = "linux") {
-                    match bundle {
-                        Some(bundle) => {
-                            let id = crate::flatpak::install(&bundle)?;
-                            fs::write(dir.join(crate::flatpak::FILE), id).map_err(text)?;
-                        }
-                        None => {
-                            let _ = fs::remove_file(dir.join(crate::flatpak::FILE));
-                        }
+        let (replaced, installed_bytes) = tokio::task::spawn_blocking(move || -> Result<(Option<Replaced>, Option<u64>), String> {
+            // On Android an archive is only an app with an APK in it: one without (another system's build the player
+            // picked) fails before it's put in the folder.
+            #[cfg(target_os = "android")]
+            if crate::android::apk_in(&out).is_none() {
+                return Err("This download has no Android app (APK) in it. Pick another of the release's files.".into());
+            }
+            // A single program goes in without its release's version in its name, so the next update replaces it in
+            // place and a shortcut to it keeps working.
+            let single = single.map(|name| match without_version(&name, &version) {
+                Some(stable) if fs::rename(out.join(&name), out.join(&stable)).is_ok() => stable,
+                _ => name,
+            });
+            // Measure the clean unpacked staging folder before merging into `dir` so player ROMs, saves,
+            // and mods already in `dir` are never counted.
+            let measured = dir_size(&out);
+            let installed_bytes = (measured > 0).then_some(measured);
+            // This release's Flatpak bundle, where it lands: not one an earlier build left in the folder.
+            let bundle = crate::flatpak::bundle_in(&out).and_then(|b| b.strip_prefix(&out).ok().map(|rel| dir.join(rel)));
+            // Marked as Quiver's before anything goes in, so an install cut short can still be retried or removed.
+            fs::create_dir_all(&dir).map_err(text)?;
+            let previous = fs::read_to_string(dir.join(VERSION_FILE)).unwrap_or_default();
+            if !dir.join(VERSION_FILE).exists() {
+                fs::write(dir.join(VERSION_FILE), "").map_err(text)?;
+            }
+            merge(&out, &dir).map_err(text)?;
+            // Earlier releases' copies of the program, which this one's is in place of now: Play would find one of
+            // them first, and every version would stay. Taken away only once this one is in.
+            let replaced = single.and_then(|to| {
+                let from: Vec<String> = replaced_programs(&dir, previous.trim(), &to)
+                    .into_iter()
+                    .filter(|name| {
+                        let path = dir.join(name);
+                        writable(&path);
+                        fs::remove_file(&path).is_ok()
+                    })
+                    .collect();
+                (!from.is_empty()).then_some(Replaced { from, to })
+            });
+            // A Flatpak bundle is installed for the player; Play then runs it with flatpak. A build that isn't one (the
+            // Windows build in place of a Flatpak, say) is what Play runs instead.
+            if cfg!(target_os = "linux") {
+                match bundle {
+                    Some(bundle) => {
+                        let id = crate::flatpak::install(&bundle)?;
+                        fs::write(dir.join(crate::flatpak::FILE), id).map_err(text)?;
+                    }
+                    None => {
+                        let _ = fs::remove_file(dir.join(crate::flatpak::FILE));
                     }
                 }
-                // An APK is installed by Android, once the player confirms it; Play then starts its package.
-                #[cfg(target_os = "android")]
-                if let Some(apk) = crate::android::apk_in(&dir) {
-                    let installed = crate::android::install(&apk);
-                    // Android keeps its own copy; one that wasn't installed is downloaded again next time.
-                    let _ = fs::remove_file(&apk);
-                    fs::write(dir.join(crate::android::FILE), installed?.package_name).map_err(text)?;
-                }
-                set_files(&dir, &files, &[])?;
-                fs::write(dir.join(VERSION_FILE), &version).map_err(text)?;
-                Ok((replaced, installed_bytes))
-            },
-        )
+            }
+            // An APK is installed by Android, once the player confirms it; Play then starts its package.
+            #[cfg(target_os = "android")]
+            if let Some(apk) = crate::android::apk_in(&dir) {
+                let installed = crate::android::install(&apk);
+                // Android keeps its own copy; one that wasn't installed is downloaded again next time.
+                let _ = fs::remove_file(&apk);
+                fs::write(dir.join(crate::android::FILE), installed?.package_name).map_err(text)?;
+            }
+            set_files(&dir, &files, &[])?;
+            fs::write(dir.join(VERSION_FILE), &version).map_err(text)?;
+            Ok((replaced, installed_bytes))
+        })
         .await
         .map_err(text)??;
         Ok(Installed {
